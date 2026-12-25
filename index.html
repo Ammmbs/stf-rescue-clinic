@@ -88,7 +88,7 @@ const ICONS={spray:'💦',cream:'🧴',med:'💊',towel:'🟦',look:'📋',scrap
 const ORDER=['look','scrape','clean','food','check'];
 // tools lie along one tray, in ORDER, partly below the edge of the view
 // where each tool in ORDER lies, and how big it is there
-const PLACE=[[82,672,110],[870,558,88],[836,646,108],[886,506,66],[42,500,126]];
+const PLACE=[[102,668,142],[870,558,88],[836,646,108],[886,506,66],[42,500,126]];
 const slot=i=>({x:PLACE[i][0],y:PLACE[i][1]});
 const mouse={x:0,y:0,down:false,inside:false};
 let work=0;
@@ -189,7 +189,11 @@ function tipAngle(tool){
  return q>0&&q<1?(TIP[tool]||0)*Math.sin(q*Math.PI):0;
 }
 function drawTools(){
-  [0,4,3,1,2].forEach(i=>{const t=ORDER[i];if(t!==state.tool&&!intro.step)icon(t,...PLACE[i])});
+  [0,4,3,1,2].forEach(i=>{const t=ORDER[i];if(t===state.tool||(i&&arriving()))return;
+  const nudge=i===0&&(intro.step==='wait'||intro.step==='ready');
+  ctx.save();if(nudge){const [x,y]=PLACE[0];ctx.translate(x,y);ctx.rotate(Math.sin(performance.now()/110)*.07*(performance.now()%1600<600));ctx.translate(-x,-y)}
+  if(i)ctx.translate(i===4?slide(0,-1):slide([0,3,4,2][i],1),0);
+  icon(t,...PLACE[i]);ctx.restore()});
  drawMist();
  if(!state.tool||!mouse.inside)return;
  const wiggle=mouse.down&&work>0?Math.sin(performance.now()/60)*10:0;
@@ -328,7 +332,7 @@ function room(){
  // open cabinet with two shelves
  rr(0,8,455,305,14,'#dfe7e3','#bdcbc3');rr(22,36,415,260,8,'#f9fcfa','#bdcbc3');line(24,166,435,166,'#dbe5df',7);
  put(pills2,122,135,86);
- if(state.tool!=='cream')put(cream,320,155,92);
+ if(state.tool!=='cream'){c.save();c.translate(320,145);c.rotate(-.8);put(cream,0,0,92);c.restore()}
  put(wrap,180,265,70);
  // cupboards on both sides, down to the floor
  for(const [x,w] of [[0,458],[703,448]]){
@@ -344,7 +348,7 @@ function room(){
   c.drawImage(stack,0,stack.naturalHeight*off,stack.naturalWidth,stack.naturalHeight*(1-off),900,178-h*(1-off),w,h*(1-off))}
  if(state.used)put(used,110,300,150);
  // the trolley, and the turtle on it, pass behind the table
- if(frame){c.save();c.scale(1/K,1/K);drawCart(frame.cart);if(frame.behind)turtleLayer();c.restore()}
+ if(frame){c.save();c.scale(1/K,1/K);if(frame.cart!==null)drawCart(frame.cart);if(frame.behind)turtleLayer();c.restore()}
  // table seen corner-on
  const poly=(pts,fill)=>{c.beginPath();pts.forEach(([x,y],i)=>i?c.lineTo(x,y):c.moveTo(x,y));c.closePath();c.fillStyle=fill;c.fill()};
  line(17,620,17,735,'#a9b8b1',22);line(690,840,690,887,'#a9b8b1',24);line(1100,670,1100,800,'#a9b8b1',22);
@@ -352,7 +356,7 @@ function room(){
  poly([[0,578],[400,470],[1151,610],[1151,650],[690,822]],'#5289c8');
  if(spread.naturalWidth){c.drawImage(spread,120,525,925,280);
   if(state.wetUnder){c.globalAlpha=state.wetUnder/3;c.drawImage(wet(spread),120,525,925,280);c.globalAlpha=1}}
- if(state.tool!=='spray'&&!intro.step){c.save();c.translate(1080,508);c.rotate(.22);c.scale(-1,1);put(spray,0,0,132);c.restore()}
+ if(state.tool!=='spray'&&!arriving()){c.save();c.translate(1080+slide(1,1)*1151/960,508);c.rotate(.22);c.scale(-1,1);put(spray,0,0,132);c.restore()}
  c.restore();
 }
 // three algae patches, each scrubbed on its own (turtle image pixels)
@@ -396,40 +400,135 @@ function scrub(dt){
  if(done===PATCHES.length){state.clean=true;progress('✧')}
  else $('response').textContent='✧ '+done+' / '+PATCHES.length;
 }
-// opening scene: the turtle is wheeled in, waits for a click, then moves to the table
+// opening and closing scenes. steps: roll, wait, move, (treat), collect, ready, lift, leave, done
 const intro={step:'roll',start:null};
-const HOME={x:486,y:492},CART={x:655,y:355,s:.82};
-const ease=t=>t*t*(3-2*t);
+const HOME={x:486,y:492},CART={x:655,y:355,s:.82},PICK={x:235,y:355,s:.82},CLIP={x:102,y:645};
+const ease=t=>t*t*(3-2*t),out=t=>1-(1-t)**3;
+const arriving=()=>['roll','wait','move'].includes(intro.step);
+function goTo(step){intro.step=step;intro.start=performance.now()}
+// once the turtle is on the table, every instrument slides in from off screen at the same time
+let landed=-1e9;
+function slide(order,side){
+ const t=Math.max(0,Math.min(1,(performance.now()-landed)/700));
+ return side*340*(1-out(t));
+}
 function introFrame(){
  const now=performance.now();
  if(intro.start===null&&turtle.complete)intro.start=now;
- const t=intro.start===null?0:(now-intro.start)/(intro.step==='move'?1100:2800);
+ const since=intro.start===null?0:now-intro.start;
  if(intro.step==='roll'){
-  const dx=-1000*(1-Math.min(1,t))**3; // in from the left, slowing as it arrives
-  if(t>=1)intro.step='wait';
-  return {x:CART.x+dx,y:CART.y+(dx<-2?Math.sin(now/45)*2:0),s:CART.s,cart:dx,face:-1,behind:true};
+  const x=CART.x-1000*(1-Math.min(1,since/2800))**3;
+  if(since>=2800)intro.step='wait';
+  return {x,y:CART.y,s:CART.s,face:-1,behind:true,cart:x};
  }
- if(intro.step==='wait')return {...CART,cart:0,face:-1,behind:true};
- const e=ease(Math.min(1,t));
- if(t>=1)intro.step=null;
- return {x:CART.x+(HOME.x-CART.x)*e,y:CART.y+(HOME.y-CART.y)*e-Math.sin(e*Math.PI)*80,s:CART.s+(1-CART.s)*e,cart:900*e*e,face:-Math.cos(Math.PI*e),behind:e<.45}; // turns round on the way over
+ if(intro.step==='wait')return {x:CART.x,y:CART.y,s:CART.s,face:-1,behind:true,cart:CART.x};
+ if(intro.step==='move'){
+  const e=ease(Math.min(1,since/1100));
+  if(since>=1100){intro.step=null;landed=now}
+  return {x:CART.x+(HOME.x-CART.x)*e,y:CART.y+(HOME.y-CART.y)*e-Math.sin(e*Math.PI)*80,s:CART.s+(1-CART.s)*e,face:-Math.cos(Math.PI*e),behind:e<.45,cart:CART.x+900*e*e};
+ }
+ if(intro.step==='collect'){ // the trolley returns from the left
+  const t=Math.max(0,Math.min(1,(since-1200)/2000));
+  if(t>=1)intro.step='ready';
+  return {cart:-320+(PICK.x+320)*out(t)};
+ }
+ if(intro.step==='ready')return {cart:PICK.x};
+ if(intro.step==='lift'){
+  const e=ease(Math.min(1,since/1300));
+  if(since>=1300)goTo('leave');
+  return {x:HOME.x+(PICK.x-HOME.x)*e,y:HOME.y+(PICK.y-HOME.y)*e-Math.sin(e*Math.PI)*90,s:1+(PICK.s-1)*e,face:1,behind:e>.55,cart:PICK.x};
+ }
+ if(intro.step==='leave'){
+  const t=Math.min(1,since/2000),x=PICK.x-800*t*t;
+  if(t>=1)intro.step='done';
+  return {x,y:PICK.y,s:PICK.s,face:1,behind:true,cart:x};
+ }
+ return {cart:null}; // done
 }
-function drawCart(dx){ // only the top of the trolley: the rest is below the screen
- ctx.save();ctx.translate(CART.x+dx,0);
- for(const x of [-190,190])line(x,410,x,640,'#8f9b9f',16);
+function drawCart(x){ // only the top of the trolley: the rest is behind the table
+ ctx.save();ctx.translate(x,0);
+ for(const d of [-190,190])line(d,410,d,640,'#8f9b9f',16);
  rr(-245,385,490,36,15,'#c9d1d4','#7f8c91');line(-222,394,222,394,'#eef3f4',6);
  ctx.restore();
 }
+// barnacles settle somewhere new each time: mostly on the shell, sometimes on the neck or flippers
+function placeBarnacles(){
+ const taken=[],spare=[[360,255,.65],[115,115,.6],[610,420,.65],[740,505,.55]];
+ clusters.forEach(c=>{
+  c.full??=[c[2],c[3]];
+  let x,y,k=1;
+  if(Math.random()<.22&&spare.length){[x,y,k]=spare.splice(Math.floor(Math.random()*spare.length),1)[0]}
+  else for(let tries=0;tries<30;tries++){
+   const a=Math.random()*Math.PI*2,r=Math.sqrt(Math.random());
+   x=600+Math.cos(a)*r*235;y=150+Math.sin(a)*r*95;
+   if(taken.every(([u,v])=>Math.hypot(u-x,v-y)>95))break;
+  }
+  taken.push([x,y]);
+  c[2]=c.full[0]*k;c[3]=c.full[1]*k;c[0]=x-c[2]/2;c[1]=y-c[3]/2;
+ });
+}
+// when the turtle is ready for rehab, its flippers gently paddle
+const FLIPPERS=[
+ {pivot:[232,168],shape:[[0,45],[115,52],[236,138],[246,166],[200,191],[145,197],[105,193],[70,175],[35,152],[8,128],[0,105]]},
+ {pivot:[505,335],shape:[[462,298],[565,318],[650,385],[775,455],[865,565],[862,609],[735,609],[600,548],[488,452],[452,368]]}
+];
+function flipperAngle(i){
+ if(state.care>=4)return Math.sin(performance.now()/320+i*2)*.035; // gentle paddle when ready for rehab
+ // waiting on the trolley: a quick little twitch now and then, one flipper after the other
+ const t=(performance.now()+i*650)%1900;
+ return t<360?Math.sin(t/360*Math.PI*4)*(1-t/360)*.07:0;
+}
+function drawBody(){ // the turtle and its algae, so the algae moves with the flippers
+ const img=raised(turtle,0),paint=()=>{ctx.drawImage(img,0,0,1000,609);drawAlgae()};
+ if(state.care<4&&intro.step!=='wait'){paint();return}
+ const path=pts=>pts.forEach(([x,y],i)=>i?ctx.lineTo(x,y):ctx.moveTo(x,y));
+ ctx.save();ctx.beginPath();ctx.rect(-80,-80,1160,769);FLIPPERS.forEach(f=>{path(f.shape);ctx.closePath()});ctx.clip('evenodd');paint();ctx.restore();
+ FLIPPERS.forEach(({pivot:[px,py],shape},i)=>{
+  ctx.save();ctx.translate(px,py);ctx.rotate(flipperAngle(i));ctx.translate(-px,-py);
+  ctx.beginPath();path(shape);ctx.closePath();ctx.clip();paint();ctx.restore();
+ });
+}
+// how to lift, shown rather than described: green where hands go, red where they never do
+function handlingCard(title){
+ // rows from top to bottom; the arrival card has an extra message, so it is taller
+ const arrival=title==='Handling the turtle',top=arrival?236:185,text=top+266,end=text+116;
+ ctx.fillStyle='rgba(20,35,45,.55)';ctx.fillRect(0,0,960,750);
+ rr(230,62,500,end-18,20,'#b98553','#7a5330');rr(250,97,460,end-73,8,'#fffdf6');rr(415,47,130,36,9,'#aab5b8','#5f6d72');
+ ctx.textAlign='center';ctx.fillStyle='#27423d';ctx.font='bold 30px system-ui';ctx.fillText(title,480,148);
+ if(arrival){ctx.font='17px system-ui';ctx.fillText('A turtle has been brought to the vet and needs care.',480,189);ctx.fillText('Gently lift it onto the table.',480,213)}
+ ctx.drawImage(turtle,285,top,390,238);
+ const mark=(u,v,ok)=>{const x=285+u*.39,y=top+v*.39;ellipse(x,y,17,17,ok?'#2f8f63':'#c4463a',0,'#fff');if(ok){line(x-8,y,x-2,y+6,'#fff',4);line(x-2,y+6,x+9,y-6,'#fff',4)}else{line(x-6,y-6,x+6,y+6,'#fff',4);line(x+6,y-6,x-6,y+6,'#fff',4)}};
+ mark(375,145,true);mark(875,190,true);mark(170,250,false);mark(720,500,false);mark(95,100,false);mark(960,240,false);
+ ctx.fillStyle='#27423d';ctx.font='bold 17px system-ui';ctx.fillText('Hold the shell only. Keep the turtle flat.',480,text);
+ ctx.font='15px system-ui';ctx.fillStyle='#557267';
+ ['Never lift by the flippers, head or tail.','Found one? Report it, and only handle it','if a professional tells you to.'].forEach((t,i)=>ctx.fillText(t,480,text+32+i*22));
+ ctx.font='12px system-ui';ctx.fillStyle='#8b9d94';ctx.fillText('Lifting: Olive Ridley Project. Reporting: Sea Turtle Foundation.',480,end);
+ ctx.textAlign='left';
+}
+function drawComplete(){
+ rr(280,235,400,170,22,'#fffdf6','#2f8f63');ctx.textAlign='center';
+ ctx.fillStyle='#2f8f63';ctx.font='bold 46px system-ui';ctx.fillText('✓',480,295);
+ ctx.fillStyle='#27423d';ctx.font='bold 26px system-ui';ctx.fillText('Safe in rehab',480,340);
+ ctx.font='17px system-ui';ctx.fillText('Level complete  ↻',480,375);ctx.textAlign='left';
+}
+function restart(){
+ Object.assign(state,{care:0,tool:'',clean:false,scraped:false,towel:false,used:false,fed:false,heard:false,notes:false,wetTop:0,wetUnder:0});
+ popped.length=0;hits.length=0;needed.length=0;dabs.length=0;algae.fill(0);mist.length=0;bites=0;nibbled=null;work=0;
+ placeBarnacles();canvas.style.cursor='default';intro.step='roll';intro.start=null;$('response').textContent='✦';update();
+}
+const onTurtle=()=>intro.step==='wait'?Math.abs(mouse.x-CART.x)<250&&Math.abs(mouse.y-CART.y)<150
+ :intro.step==='ready'&&Math.abs(mouse.x-HOME.x)<270&&Math.abs(mouse.y-HOME.y)<155;
+const onClipboard=()=>Math.hypot(mouse.x-CLIP.x,mouse.y-CLIP.y)<85;
 let frame=null; // where the turtle is during the opening scene
 function turtleLayer(){
  const c=ctx;c.save();
- if(frame){ctx.translate(frame.x,frame.y);ctx.scale(frame.s*frame.face,frame.s);ctx.translate(-HOME.x,-HOME.y)}
+ if(intro.step==='done'){c.restore();return}
+ if(frame&&frame.x!==undefined){ctx.translate(frame.x,frame.y);ctx.scale(frame.s*frame.face,frame.s);ctx.translate(-HOME.x,-HOME.y)}
  // turtle photo (image is embedded above); x, y below are image pixels
  if(turtle.complete&&turtle.naturalWidth){
   c.save();c.translate(TX,TY);c.scale(TK,TK);
   lift=headLift();
-  c.drawImage(raised(turtle,0),0,0,1000,609);
-  drawAlgae();
+  drawBody();
   drawClusters();
   if(state.towel)dampTowel();
   drawDabs();
@@ -447,16 +546,13 @@ function draw(){
  c.restore();
  if(state.release){c.fillStyle='rgba(120,190,205,.85)';c.fillRect(0,0,960,750);c.font='90px system-ui';c.textAlign='center';c.textBaseline='middle';c.fillText('🌊',480,310);c.textAlign='left';c.textBaseline='alphabetic'}
  else drawTools();
- if(intro.step==='wait'){
-  const a=.75+.25*Math.sin(performance.now()/250);
-  ctx.globalAlpha=a;rr(560,148,190,44,22,'#27423d');ctx.fillStyle='#fff';ctx.font='bold 19px system-ui';ctx.textAlign='center';ctx.fillText('Click the turtle',655,176);ctx.textAlign='left';ctx.globalAlpha=1;
- }
- if(state.notes)drawNotes();
+ if(intro.step==='done')drawComplete();
+ if(state.notes){if(arriving())handlingCard('Handling the turtle');else if(intro.step)handlingCard('Take to rehab');else drawNotes()}
 }
 function progress(message){
  const before=state.care;
  state.care=[state.heard,state.scraped,state.clean,state.fed].filter(Boolean).length;
- if(state.care===4&&before<4){state.stage=Math.min(3,state.stage+1);message='✚ ↻'}
+ if(state.care===4&&before<4){message='✚';state.tool='';work=0;mouse.down=false;canvas.style.cursor='default';goTo('collect')}
  $('response').textContent=message;update();
 }
 function update(){
@@ -496,17 +592,19 @@ function track(e){
  const r=canvas.getBoundingClientRect();
  mouse.x=(e.clientX-r.left)/r.width*960;mouse.y=(e.clientY-r.top)/r.height*695;mouse.inside=true;
 }
-canvas.addEventListener('pointermove',track);
+canvas.addEventListener('pointermove',e=>{track(e);if(intro.step)canvas.style.cursor=onClipboard()||onTurtle()||intro.step==='done'?'pointer':'default'});
 canvas.addEventListener('pointerdown',e=>{
  if(e.button!==0||state.release)return;
  track(e);
  squeezedAt=performance.now();
- if(intro.step){ // only the waiting turtle can be clicked
-  if(intro.step==='wait'&&Math.abs(mouse.x-CART.x)<290&&Math.abs(mouse.y-CART.y)<175){intro.step='move';intro.start=performance.now()}
+ if(state.notes){state.notes=false;return}
+ if(intro.step==='done'){restart();return}
+ if(intro.step){ // only the turtle and the clipboard respond during these scenes
+  if(onClipboard())state.notes=true;
+  else if(onTurtle()){if(intro.step==='ready'){state.towel=false;goTo('lift')}else goTo('move')}
   return;
  }
- if(state.notes){state.notes=false;return}
- const t=[[2,62],[1,46],[3,48],[4,95],[0,60]].filter(([i,r])=>Math.hypot(mouse.x-slot(i).x,mouse.y-slot(i).y)<r).map(([i])=>ORDER[i])[0];
+ const t=[[2,62],[1,46],[3,48],[4,95],[0,75]].filter(([i,r])=>Math.hypot(mouse.x-slot(i).x,mouse.y-slot(i).y)<r).map(([i])=>ORDER[i])[0];
  if(mouse.x>855&&mouse.x<950&&mouse.y>342&&mouse.y<458){select('spray');return}
  if(t==='look'){if(state.tool)select(state.tool);state.notes=true;return}
  if(t){if(t!=='food'||bites<BITES.length)select(t);return}
@@ -531,17 +629,9 @@ canvas.addEventListener('pointerdown',e=>{
 ['pointerup','pointercancel'].forEach(n=>canvas.addEventListener(n,()=>{mouse.down=false;work=0}));
 canvas.addEventListener('pointerleave',()=>mouse.inside=false);
 addEventListener('keydown',e=>{if(e.key!=='Escape')return;if(state.notes)state.notes=false;else if(state.tool)select(state.tool)});
-$('next').onclick=()=>{
- if(intro.step)return;
- if(state.release){Object.assign(state,{day:1,stage:0,release:false})}
- else if(state.care<4){state.notes=true;return} // the clipboard shows what is left
- else if(state.day>=4){state.day=5;state.release=true}
- else state.day++;
- state.care=0;state.tool='';state.clean=false;state.scraped=false;popped.length=0;bites=0;nibbled=null;state.heard=false;hits.length=0;algae.fill(0);needed.length=0;state.wetTop=0;state.wetUnder=0;state.fed=false;dabs.length=0;state.used=false;state.towel=false;work=0;canvas.style.cursor='pointer';
- $('response').textContent=state.release?'🌊':'✦';update();
- if(state.release)$('milestone').textContent='🌊';
-};
+$('next').onclick=()=>{if(intro.step==='done')restart();else state.notes=true};
 let last=performance.now();
+placeBarnacles();
 function animate(now){
  const dt=Math.min(50,Math.max(0,now-last));last=now;
  state.pulse+=dt*.0021;treat(dt);
