@@ -545,8 +545,18 @@ function turtleLayer(){
 // each site: centre x, y, angle of the limb, half-width (turtle image pixels)
 const SITES=[[600,440,.68,66],[720,520,.6,62],[125,118,.45,52],[372,258,.12,92],[425,315,.25,48]];
 const strands=[];
+// each cuttable strand is a tangle of fine threads, in bright green or bright orange
+let lineColor='#4cf024';
+function tangle(s,knot){
+ const r=(n)=>(Math.random()-.5)*n;
+ s.threads=Array.from({length:7},()=>({from:[r(30),r(30)],to:[r(30),r(30)],wave:r(16),turns:1+Math.floor(Math.random()*3),width:1.4+Math.random()*1.8}));
+ s.loops=Array.from({length:knot?9:3},()=>({t:knot?.5+r(.3):Math.random(),x:r(22),y:r(22),rx:8+Math.random()*(knot?24:16),ry:4+Math.random()*10,a:Math.random()*Math.PI}));
+ // a loose end wandering away from the tangle
+ if(s.tail){const [x0,y0]=s.a,[x1,y1]=s.tail;s.wisp=Array.from({length:25},(_,i)=>{const t=i/24*2.2;return [x0+(x1-x0)*t+Math.sin(t*9)*11*t,y0+(y1-y0)*t+Math.cos(t*7)*13*t]})}
+}
 function placeLines(){
  strands.length=0;
+ lineColor=Math.random()<.5?'#5cff2a':'#ff8a0a';
  const free=[...SITES];
  for(let n=0;n<2;n++){
   const [cx,cy,a,hw]=free.splice(Math.floor(Math.random()*free.length),1)[0];
@@ -555,27 +565,39 @@ function placeLines(){
    const at=(along,across)=>[cx+d[0]*along+p[0]*across,cy+d[1]*along+p[1]*across];
    const shift=(i-(loops-1)/2)*22,r=()=>Math.random()*30-15;
    strands.push({a:at(shift+r(),hw),b:at(shift+r(),-hw),c:at(shift+24+r(),r()),tail:i===0?at(shift-55+r(),hw+45):null,front:cx>560,neck:cy===258,cut:0});
+   tangle(strands[strands.length-1],i===0);
   }
  }
 }
 const bend=({a,b,c},t)=>[0,1].map(k=>(1-t)**2*a[k]+2*(1-t)*t*c[k]+t*t*b[k]);
-function fishLine(points){
- for(const [color,width] of [['rgba(20,30,35,.75)',8],['#eaf7ff',3.5]]){
-  ctx.beginPath();points.forEach(([x,y],i)=>i?ctx.lineTo(x,y):ctx.moveTo(x,y));ctx.strokeStyle=color;ctx.lineWidth=width;ctx.lineCap='round';ctx.stroke();ctx.lineCap='butt';
+function fishLine(points,width){
+ ctx.beginPath();points.forEach(([x,y],i)=>i?ctx.lineTo(x,y):ctx.moveTo(x,y));ctx.lineCap='round';
+ ctx.strokeStyle='rgba(10,25,10,.25)';ctx.lineWidth=width+1.6;ctx.stroke();
+ ctx.strokeStyle=lineColor;ctx.lineWidth=width;ctx.stroke();ctx.lineCap='butt';
+}
+function drawTangle(s,from,to){
+ for(const f of s.threads)fishLine(Array.from({length:17},(_,i)=>{
+  const t=from+(to-from)*i/16,[x,y]=bend(s,t),w=Math.sin(t*Math.PI*f.turns)*f.wave;
+  return [x+f.from[0]*(1-t)+f.to[0]*t+w,y+f.from[1]*(1-t)+f.to[1]*t-w*.6];
+ }),f.width);
+ for(const l of s.loops){
+  if(l.t<from||l.t>to)continue;
+  const [x,y]=bend(s,l.t),c=Math.cos(l.a),n=Math.sin(l.a);
+  fishLine(Array.from({length:19},(_,i)=>{const q=i/18*Math.PI*1.9,u=Math.cos(q)*l.rx,v=Math.sin(q)*l.ry;return [x+l.x+u*c-v*n,y+l.y+u*n+v*c]}),1.3);
  }
 }
 function drawLines(){
- const now=performance.now(),piece=(s,from,to)=>Array.from({length:13},(_,i)=>bend(s,from+(to-from)*i/12));
+ const now=performance.now();
  for(const s of strands){
   const k=s.cut?(now-s.cut)/650:0;
   if(k>=1)continue;
   ctx.save();
   if(s.front&&(intro.step==='wait'||state.care>=5)){const [px,py]=FLIPPERS[0].pivot;ctx.translate(px,py);ctx.rotate(flipperAngle(0));ctx.translate(-px,-py)}
   if(s.neck)ctx.translate(0,-lift*.7);
-  if(!s.cut){fishLine(piece(s,0,1));if(s.tail)fishLine([s.a,s.tail])}
+  if(!s.cut){drawTangle(s,0,1);if(s.wisp)fishLine(s.wisp,1.5)}
   else{ // the two cut ends spring apart and drop
    ctx.globalAlpha=1-k;
-   for(const [from,to,side] of [[0,.46,-1],[.54,1,1]]){ctx.save();ctx.translate(side*45*k,120*k*k-20*k);fishLine(piece(s,from,to));ctx.restore()}
+   for(const [from,to,side] of [[0,.46,-1],[.54,1,1]]){ctx.save();ctx.translate(side*45*k,120*k*k-20*k);drawTangle(s,from,to);ctx.restore()}
   }
   ctx.restore();
  }
