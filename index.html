@@ -95,6 +95,9 @@ let squeezedAt=-1e9;
 // bite marks as fractions of the kelp picture; after the last one it is all eaten
 const BITES=[[.1,.52],[.24,.2],[.27,.82],[.52,.14],[.55,.86],[.82,.22]];
 let bites=0,nibbled=null;
+// fresh supplies slide in from the right after one is used up
+let kelpAt=-1e9,towelAt=-1e9;
+const arrive=(since,far)=>far*(1-out(Math.max(0,Math.min(1,(performance.now()-since)/700))));
 function bite(){
  bites++;
  const t=performance.now();liftStart=lift?t-500:t; // the head stays up between quick bites
@@ -105,7 +108,7 @@ function bite(){
  BITES.slice(0,bites).forEach(([u,v])=>{
   for(const [dx,dy,r] of [[0,0,.21],[.17,-.08,.08],[.18,.08,.08],[-.06,.18,.08],[.08,.19,.07]]){g.beginPath();g.arc((u+dx)*w,v*h+dy*w,r*w,0,Math.PI*2);g.fill()}
  });
- if(bites===BITES.length){state.fed=true;state.tool='';canvas.style.cursor='pointer';progress('♡')}
+ if(bites===BITES.length){bites=0;nibbled=null;kelpAt=performance.now()+500;state.fed=true;state.tool='';canvas.style.cursor='pointer';progress('♡')}
 }
 function icon(t,x,y,size){
  if(t==='cut'){const held=size===64,w=held?92:size,h=w*scissors.naturalHeight/scissors.naturalWidth;
@@ -167,18 +170,18 @@ function drawNotes(){
  const say=(text,x,y,font,color)=>{ctx.font=font+' system-ui';ctx.fillStyle=color;ctx.fillText(text,x,y)};
  say('Turtle observations',280,150,'bold 28px','#27423d');
  const left=state.scraped?0:clusters.length-clusters.filter((c,i)=>popped[i]).length;
- [[state.heard,'Heart and breathing',state.heard?'Listened':'Listen with the stethoscope'],
-  [state.scraped,'Barnacles',left?left+' clusters left. Tap with the scraper':'All removed'],
-  [state.clean,'Algae',state.clean?'Shell and flippers cleaned':'Sponge the '+PATCHES.filter((p,i)=>algae[i]<1).map(p=>p.name).join(', ')],
-  [state.fed,'Appetite',state.fed?'Ate all the kelp':'Bites: '+bites+' of '+BITES.length+'. Offer kelp at the mouth']
- ,[state.freed,'Fishing line',state.freed?'All cut away':strands.filter(l=>!l.cut).length+' strands left. Snip with the scissors']
- ].forEach(([done,head,note],i)=>{
-  const y=195+i*60;
-  rr(280,y-17,22,22,4,done?'#2f8f63':'#fffdf6','#2f8f63');if(done)say('✓',283,y+1,'bold 19px','#fff');
-  say(head,318,y,'bold 20px','#27423d');say(note,318,y+26,'17px','#557267');
+ [['heard','Heart and breathing','Listen with the stethoscope'],
+  ['scraped','Barnacles',left+' clusters left. Tap with the scraper'],
+  ['clean','Algae','Sponge the '+PATCHES.filter((p,i)=>algae[i]<1).map(p=>p.name).join(', ')],
+  ['freed','Fishing line',strands.filter(l=>!l.cut).length+' strands left. Snip with the scissors'],
+  ['fed','Hungry','Bites: '+bites+' of '+BITES.length+'. Offer kelp at the mouth'],
+  ['medicated','Medicine','Give the pill at the mouth'],
+  ['damp','Drying out','Spray a towel three times']
+ ].filter(([job])=>needs[job]).forEach(([job,head,note],i)=>{
+  const y=192+i*49,done=state[job];
+  rr(280,y-16,21,21,4,done?'#2f8f63':'#fffdf6','#2f8f63');if(done)say('✓',283,y+1,'bold 18px','#fff');
+  say(head,316,y,'bold 18px','#27423d');say(done?'Done':note,316,y+21,'15px','#557267');
  });
- say('Comfort (optional)',280,505,'bold 18px','#27423d');
- say('Towel damp: under '+state.wetUnder+'/3, over '+(state.towel?state.wetTop+'/3':'not on'),280,532,'17px','#557267');
  say('Click anywhere to close',280,572,'14px','#8b9d94');
 }
 // bottles and tubes tip towards the turtle as they are used, then right themselves
@@ -192,6 +195,7 @@ function drawTools(){
   [0,4,3,1,2,5].forEach(i=>{const t=ORDER[i];if(t===state.tool||(i&&arriving()))return;
   const nudge=i===0&&(intro.step==='wait'||intro.step==='ready');
   ctx.save();if(nudge){const [x,y]=PLACE[0];ctx.translate(x,y);ctx.rotate(Math.sin(performance.now()/110)*.07*(performance.now()%1600<600));ctx.translate(-x,-y)}
+  if(t==='food')ctx.translate(arrive(kelpAt,340),0);
   if(i)ctx.translate(i===4?slide(0,-1):slide(0,1),0);
   icon(t,...PLACE[i]);ctx.restore()});
  drawMist();
@@ -312,6 +316,7 @@ function spraying(){
  if(onUnder)state.wetUnder=Math.min(3,state.wetUnder+1);
  const level=onTop?state.wetTop:onUnder?state.wetUnder:0;
  $('response').textContent=level?'💧'.repeat(level):'💦';
+ if(level===3&&!state.damp){state.damp=true;progress('💧 ✓')}
 }
 function drawMist(){
  const now=performance.now();
@@ -344,8 +349,9 @@ function room(){
  rr(845,322,306,33,8,'#f4f7f5','#bdcbc3');put(tap,990,283,70);
  // towel shelf
  line(830,226,1145,226,'#b9c8c0',9);
- if(stack.naturalWidth){const off=state.towel||state.tool==='towel'?.24:0,w=240,h=w*stack.naturalHeight/stack.naturalWidth;
-  c.drawImage(stack,0,stack.naturalHeight*off,stack.naturalWidth,stack.naturalHeight*(1-off),868,229-h*(1-off),w,h*(1-off))}
+ if(stack.naturalWidth){const w=240,h=w*stack.naturalHeight/stack.naturalWidth,cut=.25;
+  const layer=(from,size,dx)=>c.drawImage(stack,0,stack.naturalHeight*from,stack.naturalWidth,stack.naturalHeight*size,868+dx,229-h+h*from,w,h*size);
+  layer(cut,1-cut,0);layer(0,cut,arrive(towelAt,320))}
  if(state.used)put(used,110,300,150);
  // the trolley, and the turtle on it, pass behind the table
  if(frame){c.save();c.scale(1/K,1/K);if(frame.cart!==null)drawCart(frame.cart);if(frame.behind)turtleLayer();c.restore()}
@@ -454,7 +460,7 @@ function drawCart(x){ // only the top of the trolley: the rest is behind the tab
 }
 // barnacles settle somewhere new each time: mostly on the shell, sometimes on the neck or flippers
 function placeBarnacles(){
- placeLines();
+ placeLines();popped.length=0;
  const taken=[],spare=[[360,255,.65]];
  clusters.forEach(c=>{
   c.full??=[c[2],c[3]];
@@ -468,20 +474,21 @@ function placeBarnacles(){
   taken.push([x,y]);
   c[2]=c.full[0]*k;c[3]=c.full[1]*k;c[0]=x-c[2]/2;c[1]=y-c[3]/2;
  });
+ rollNeeds();
 }
 // when the turtle is ready for rehab, its flippers gently paddle
 const FLIPPERS=[
  {pivot:[505,335],shape:[[462,298],[565,318],[650,385],[775,455],[865,565],[862,609],[735,609],[600,548],[488,452],[452,368]]}
 ];
 function flipperAngle(i){
- if(state.care>=5)return Math.sin(performance.now()/320+i*2)*.035; // gentle paddle when ready for rehab
+ if(state.ready)return Math.sin(performance.now()/320+i*2)*.035; // gentle paddle when ready for rehab
  // waiting on the trolley: a quick little twitch now and then, one flipper after the other
  const t=(performance.now()+i*650)%1900;
  return t<360?Math.sin(t/360*Math.PI*4)*(1-t/360)*.07:0;
 }
 function drawBody(){ // the turtle and its algae, so the algae moves with the flippers
  const img=raised(turtle,0),paint=()=>{ctx.drawImage(img,0,0,1000,609);drawAlgae()};
- if(state.care<5&&intro.step!=='wait'){paint();return}
+ if(!state.ready&&intro.step!=='wait'){paint();return}
  const path=pts=>pts.forEach(([x,y],i)=>i?ctx.lineTo(x,y):ctx.moveTo(x,y));
  ctx.save();ctx.beginPath();ctx.rect(-80,-80,1160,769);FLIPPERS.forEach(f=>{path(f.shape);ctx.closePath()});ctx.clip('evenodd');paint();ctx.restore();
  // fill in around each joint, so no gap opens there as the flipper turns
@@ -515,6 +522,7 @@ function drawComplete(){
  ctx.font='17px system-ui';ctx.fillText('Level complete. Click to replay',480,375);ctx.textAlign='left';
 }
 function restart(){
+ kelpAt=towelAt=-1e9;
  Object.assign(state,{care:0,tool:'',clean:false,scraped:false,towel:false,freed:false,used:false,fed:false,heard:false,notes:false,wetTop:0,wetUnder:0});
  popped.length=0;hits.length=0;needed.length=0;dabs.length=0;algae.fill(0);mist.length=0;bites=0;nibbled=null;work=0;
  placeBarnacles();canvas.style.cursor='default';intro.step='roll';intro.start=null;$('response').textContent='';update();
@@ -592,7 +600,7 @@ function drawLines(){
   const k=s.cut?(now-s.cut)/650:0;
   if(k>=1)continue;
   ctx.save();
-  if(s.front&&(intro.step==='wait'||state.care>=5)){const [px,py]=FLIPPERS[0].pivot;ctx.translate(px,py);ctx.rotate(flipperAngle(0));ctx.translate(-px,-py)}
+  if(s.front&&(intro.step==='wait'||state.ready)){const [px,py]=FLIPPERS[0].pivot;ctx.translate(px,py);ctx.rotate(flipperAngle(0));ctx.translate(-px,-py)}
   if(s.neck)ctx.translate(0,-lift*.7);
   if(!s.cut){drawTangle(s,0,1);if(s.wisp)fishLine(s.wisp,1.5)}
   else{ // the two cut ends spring apart and drop
@@ -615,6 +623,21 @@ function snip(){
  const left=strands.filter(s=>!s.cut).length;
  if(!left){state.freed=true;progress('✓')}else $('response').textContent='✂ '+left;
 }
+const JOBS=['heard','scraped','clean','freed','fed','medicated','damp'];
+let needs={};
+function rollNeeds(){
+ const extra=JOBS.slice(1),picked=extra.filter(()=>Math.random()<.55);
+ while(picked.length<2){const j=extra[Math.floor(Math.random()*extra.length)];if(!picked.includes(j))picked.push(j)}
+ needs={heard:true};extra.forEach(j=>needs[j]=picked.includes(j));
+ JOBS.forEach(j=>state[j]=!needs[j]);state.ready=false;
+ // barnacles: between two and all of the clusters
+ const count=needs.scraped?2+Math.floor(Math.random()*(clusters.length-1)):0;
+ clusters.forEach((c,i)=>{if(i>=count)popped[i]=-1e9});
+ // algae: one, two or all three patches
+ algae.fill(1);
+ if(needs.clean){const n=1+Math.floor(Math.random()*3);[0,1,2].sort(()=>Math.random()-.5).slice(0,n).forEach(i=>algae[i]=0)}
+ if(!needs.freed)strands.length=0;
+}
 function draw(){
  const c=ctx;c.clearRect(0,0,960,750);
  c.save();
@@ -629,15 +652,16 @@ function draw(){
 }
 function progress(message){
  const before=state.care;
- state.care=[state.heard,state.scraped,state.clean,state.fed,state.freed].filter(Boolean).length;
- if(state.care===5&&before<5){message='✚';state.tool='';work=0;mouse.down=false;canvas.style.cursor='default';goTo('collect')}
+ state.care=JOBS.filter(j=>state[j]).length;
+ if(state.care===JOBS.length&&!state.ready){state.ready=true;message='✚';state.tool='';work=0;mouse.down=false;canvas.style.cursor='default';goTo('collect')}
  $('response').textContent=message;update();
 }
 function update(){
  document.querySelectorAll('.tool').forEach(b=>b.classList.toggle('active',b.dataset.tool===state.tool));
 }
 function select(tool){
- state.tool=state.tool===tool?'':tool;work=0;tipAt=-1e9;putBack=0;
+ state.tool=state.tool===tool?'':tool;work=0;
+ if(state.tool==='towel')towelAt=performance.now()+250;tipAt=-1e9;putBack=0;
  canvas.style.cursor=state.tool?'none':'pointer';
  $('response').textContent=state.tool?ICONS[state.tool]:'';
 }
@@ -697,7 +721,7 @@ canvas.addEventListener('pointerdown',e=>{
  if(state.tool==='scrape'){scrapeBarnacles();return}
  if(state.tool==='food'){if(part==='head')bite();return}
  if(state.tool==='cut'){snip();return}
- if(state.tool==='med'){if(part==='head'&&!putBack){tipAt=performance.now();putBack=tipAt+750;liftStart=performance.now();$('response').textContent='💊 ✓'}return}
+ if(state.tool==='med'){if(part==='head'&&!putBack){state.medicated=true;progress('💊 ✓');if(state.ready)return;tipAt=performance.now();putBack=tipAt+750;liftStart=performance.now();$('response').textContent='💊 ✓';state.medicated=true;progress('💊 ✓')}return}
  if(state.tool==='spray'){spraying();return}
  if(state.tool==='towel'){if(part){state.towel=true;select('towel')}return}
  if(!state.tool&&state.towel&&part==='shell'){state.towel=false;state.used=true;state.wetTop=0;return}
